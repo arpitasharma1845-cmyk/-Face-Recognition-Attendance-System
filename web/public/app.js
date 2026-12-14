@@ -284,7 +284,7 @@ function overview() {
           D.students.length,
           "users",
           "info",
-          D.sections.length + " classes",
+          D.sections.length + (D.sections.length === 1 ? " class" : " classes"),
         ],
         [
           "Present",
@@ -358,9 +358,11 @@ function studentsView() {
     heading(
       "Student directory",
       D.students.length +
-        " registered students across " +
+        (D.students.length === 1
+          ? " registered student across "
+          : " registered students across ") +
         D.sections.length +
-        " classes",
+        (D.sections.length === 1 ? " class" : " classes"),
       isAdmin() ? addStudent() : "",
     ) +
     `<section class="card"><header class="filters"><div class="search">${icon("search", 17)}<input id="search" aria-label="Search" placeholder="Search name, roll or ID" value="${e(search)}"></div>${select("class", D.sections, studentClass, "All classes", true)}</header>${
@@ -889,8 +891,8 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", stopMedia);
 async function save(action, data, msg) {
   await api(action, data);
-  closeModal();
   await refresh();
+  closeModal();
   toast(msg);
 }
 async function action(a, id, el) {
@@ -1054,8 +1056,8 @@ async function action(a, id, el) {
 document.addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-act]");
   if (!b) return;
-  if (b.dataset.act === "dismiss" || b.dataset.act === "stop") {
-    action(b.dataset.act, "", b).catch(warn);
+  if (["dismiss", "stop", "menu", "nav", "copy"].includes(b.dataset.act)) {
+    action(b.dataset.act, b.dataset.id, b).catch(warn);
     return;
   }
   run(() => action(b.dataset.act, b.dataset.id, b), b);
@@ -1108,16 +1110,16 @@ document.addEventListener("submit", (ev) => {
           ...values,
           version: id ? byId(id).version : undefined,
         });
-        closeModal();
         search = studentClass = "";
         await refresh();
+        closeModal();
         toast("Student saved.");
         return;
       }
       case "lessonForm": {
         const r = await api("lesson", values);
-        closeModal();
         D = await api("dashboard");
+        closeModal();
         go("attendance", r.key);
         return;
       }
@@ -1142,8 +1144,8 @@ document.addEventListener("submit", (ev) => {
       }
       case "importForm": {
         const result = await api("import", {}, values);
-        closeModal();
         await refresh();
+        closeModal();
         toast(result.count + " imported.");
         return;
       }
