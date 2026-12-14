@@ -1,0 +1,14 @@
+*.db*
+**/__pycache__/
+.env*
+*.pyc
+tests/
+
+public/images/atten.webp
+public/images/face.jpg
+public/images/help.png
+public/images/img3.png
+public/images/img8.png
+public/images/img12.png
+public/images/img14.png
+public/images/student.webp

@@ -152,7 +152,7 @@ class LoginSystem:
         return mysql.connector.connect(
             host="localhost",
             user="root",
-            password="arpita@1845",
+            password=os.environ["MYSQL_PASSWORD"],
             database="face_recognizer"
         )
     
@@ -309,7 +309,7 @@ class Register:
         return mysql.connector.connect(
             host="localhost",
             user="root",
-            password="arpita@1845",
+            password=os.environ["MYSQL_PASSWORD"],
             database="face_recognizer"
         )
     

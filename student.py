@@ -1,3 +1,4 @@
+from web.recognizer import prepare_face
 from tkinter import * 
 from tkinter import Tk, ttk
 from tkinter import messagebox
@@ -367,7 +368,7 @@ class Student:
             conn = mysql.connector.connect(
                 host="localhost",
                 user="root",
-                password="arpita@1845",
+                password=os.environ["MYSQL_PASSWORD"],
                 database="face_recognizer"
             )
             my_cursor = conn.cursor()
@@ -419,7 +420,7 @@ VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             conn = mysql.connector.connect(
                 host="localhost",
                 user="root",
-                password="arpita@1845",
+                password=os.environ["MYSQL_PASSWORD"],
                 database="face_recognizer"
             )
             my_cursor = conn.cursor()
@@ -455,7 +456,7 @@ VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             conn = mysql.connector.connect(
                 host="localhost",
                 user="root",
-                password="arpita@1845",
+                password=os.environ["MYSQL_PASSWORD"],
                 database="face_recognizer"
             )
 
@@ -577,7 +578,7 @@ VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                     conn = mysql.connector.connect(
                         host="localhost",
                         user="root",
-                        password="arpita@1845",
+                        password=os.environ["MYSQL_PASSWORD"],
                         database="face_recognizer"
                     )
 
@@ -655,7 +656,7 @@ VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 conn = mysql.connector.connect(
                     host="localhost",
                     user="root",
-                    password="arpita@1845",
+                    password=os.environ["MYSQL_PASSWORD"],
                     database="face_recognizer"
                 )
                 my_cursor = conn.cursor()
@@ -699,7 +700,7 @@ VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 conn = mysql.connector.connect(
                     host="localhost",
                     user = "root",
-                    password = "arpita@1845",
+                    password=os.environ["MYSQL_PASSWORD"],
                     database = "face_recognizer"
                 )
                 my_cursor = conn.cursor()
@@ -768,24 +769,7 @@ VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                     ret, my_frame = cap.read()
                     if face_cropped(my_frame) is not None:
                         img_id += 1
-                        face = cv2.resize(face_cropped(my_frame), (450, 450), interpolation=cv2.INTER_CUBIC)
-                        gray = cv2.cvtColor(face, cv2.COLOR_BGR2GRAY)
-                        
-                                    
-                        # Improve brightness and contrast
-                        clahe = cv2.createCLAHE(
-                            clipLimit=2.0,
-                            tileGridSize=(8, 8)
-                        )
-                                    
-                        # Sharpen image
-                        kernel = np.array([
-                            [0, -1, 0],
-                            [-1, 5,-1],
-                            [0, -1, 0]
-                        ])
-
-                        face = cv2.filter2D(face, -1, kernel)
+                        face = prepare_face(face_cropped(my_frame))
 
                         # File path             
                         

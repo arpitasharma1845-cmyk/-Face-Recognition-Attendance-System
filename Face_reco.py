@@ -1,3 +1,4 @@
+from web.recognizer import predict_face
 from tkinter import *
 from tkinter import ttk, messagebox
 from PIL import Image, ImageTk
@@ -245,16 +246,12 @@ class FaceRecognition:
                     3
                 )
 
-                id, predict = clf.predict(
-                    gray_image[y:y + h, x:x + w]
-                )
-
-                confidence = int((100 * (1 - predict / 300)))
+                id, confidence = predict_face(clf, gray_image[y:y+h, x:x+w])
 
                 conn = mysql.connector.connect(
                     host="localhost",
                     username="root",
-                    password="arpita@1845",
+                    password=os.environ["MYSQL_PASSWORD"],
                     database="face_recognizer"
                 )
 

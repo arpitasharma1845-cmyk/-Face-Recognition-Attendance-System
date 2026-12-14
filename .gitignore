@@ -4,3 +4,7 @@ attendance.csv
 __pycache__/
 *.pyc
 .venv/
+
+*.db*
+.env*
+.vercel/

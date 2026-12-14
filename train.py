@@ -1,3 +1,4 @@
+from web.recognizer import train_classifier
 from tkinter import *
 from tkinter import ttk, messagebox
 from PIL import Image, ImageTk
@@ -221,11 +222,7 @@ class Train:
             return
 
         # ================= TRAIN MODEL =================
-        clf = cv2.face.LBPHFaceRecognizer_create()
-
-        clf.train(faces, ids)
-
-        clf.write("classifier.xml")
+        train_classifier(faces, ids, "classifier.xml")
 
         cv2.destroyAllWindows()
 
