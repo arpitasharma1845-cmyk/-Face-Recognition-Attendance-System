@@ -1,37 +1,49 @@
-# Face Recognition Attendance System
+# FaceAttend · Face Recognition Attendance System
 
-[Open the live app](https://attendance-system-omega-ten.vercel.app)
+[Open FaceAttend](https://attendance-system-omega-ten.vercel.app/)
 
-The original Tkinter desktop app and the [web app](web/) share the same artwork and [OpenCV recognition code](web/recognizer.py). Both prepare face samples, train an LBPH classifier and recognize students to record attendance.
+The [web app](web/) and the original Tkinter desktop application share [OpenCV LBPH training and prediction](web/recognizer.py). The web app runs on Flask, PostgreSQL and Vercel with a responsive browser interface.
 
-## Use the web app
+## Roles and setup
 
-1. Choose **Create New Account**, register with a password of at least eight characters, and store the recovery key privately. Forgot Password uses this key and replaces it after each reset.
-2. Sign in. Use the same account on other devices. A different account has a separate roster. The original local MySQL database, local photos and existing classifier were not included in the repository or uploaded.
-3. In **Student Details**, fill in the course and student details. Save, then click **Take Photo Sample**. Get permission before using the camera. Capture a variety of clear, well-lit angles. Choose **Done** to stop before the 100-sample maximum.
-4. Check the cropped samples in **Photos**. Select **Train Data** and press **TRAIN DATA**. Train again after changes to the dataset.
-5. Open **Face Detection**. Obtain permission and start recognition. Show one face at a time. A match above the original threshold marks attendance automatically and stops the camera. Start again for the next student. The system stores one record per student per day in India Standard Time.
-6. In **Attendance**, refresh to see changes from another device. Select a row to correct it, or enter a record manually. CSV export uses ID, roll, name, department, DD/MM/YYYY, HH:MM:SS, status. Import also accepts time before date. Avoid duplicate student/date pairs. Imports are transactional.
-7. Use **Exit** to sign out. **About → Manage my account** lets you delete the entire account with its password.
+| Role | Access |
+| --- | --- |
+| Admin | Manages one workspace, its students, face samples, classes, invitations, settings, sessions and reports |
+| Teacher | Takes and closes attendance for one assigned class and reviews its reports |
+| Student | Views their own profile, marks and reports |
 
-## Privacy and limitations
+Existing accounts remain administrators of their own workspaces. An administrator invitation creates a new empty workspace. Each email can have one account. Registration requires a private single-use invitation. Save your recovery key when activating your account. Use it with Forgot password to recover access. Changing your password also rotates your recovery key.
 
-Camera frames go to the Python function over HTTPS. Only enrollment saves cropped samples. Neon PostgreSQL stores the account's records, samples and compressed classifier. Photos can be cleared per student. Deleting a student retains attendance history. Recognition can give false matches and has no liveness detection. Check attendance manually before relying on it. This is a small-class project, with no email ownership verification. Use test data until privacy, consent, retention, abuse prevention and accuracy have been reviewed for your institution.
+1. In **Settings**, name your institution and choose the attendance target. It starts at 75%.
+2. Under **Students**, add a student with a unique ID, roll and email. Use the same class name for everyone in a section. A class name is also an access boundary. Keep names distinct across cohorts.
+3. Under **People & access**, invite a teacher to a class or a student to their own profile. Send each link privately to its intended recipient. Invitations expire in 48 hours. The app does not send email. Cancel pending invitations or suspend active members here.
+4. Open **Attendance → Start session**. Choose a date, class, subject and period. This captures the current class roster. Mark students individually or use the camera for today's session.
+5. Review the register before closing. Remaining pending entries become absent. Admins can reopen a session to correct errors. Times are in IST. Refresh to see another device's latest changes.
+6. In **Reports**, filter and export PDF, Excel or CSV. The rate is present divided by present plus absent, excluding pending marks. The overview shows a seven-day trend and flags students below the target in the portal. Previous daily records remain in the archive. The archive imports seven-column legacy CSV files in ID, roll, name, department, date, time and status order.
 
-## Deployment and maintenance
+## Face enrollment and privacy
 
-Vercel deploys the `web/` directory of this repository's `main` branch to the [live site](https://attendance-system-omega-ten.vercel.app). Keep the Root Directory set to `web` and the framework preset set to **Other**. Check the deployment status in the Vercel project after pushing changes.
+With the participant's permission, choose **Students → Profile → Capture face**. Up to eight cropped samples are collected per batch. The server trains automatically on completion or at the next scan if samples change. Samples can be reviewed and deleted from the profile. Deleting a student retains historical records.
 
-Production uses Python 3.12, the packages in [requirements.txt](web/requirements.txt), a pooled PostgreSQL `DATABASE_URL` and a random `SESSION_SECRET`. Set both variables in Vercel. The application creates its own tables. Do not commit environment files or database credentials.
+For a face check-in, a staff member starts the camera, asks the participant to follow the randomized movement prompt and checks the proposed match before confirming. This is a basic movement check. It cannot reliably prevent spoofing or incorrect matches. Manual attendance is available. Camera frames are sent to the server. Enrollment samples and the compressed classifier are stored in the workspace database.
 
-For local testing in PowerShell with Python 3.12 installed, run the following from the project root.
+This project is intended for small classes and supervised pilots. Registration uses invitation links without separate email verification. Review identity verification, consent, data retention, backups, recognition accuracy, accessibility and load limits with your institution before a wider rollout. Never publish credentials, face samples or access links.
+
+## Run and test
+
+Vercel builds the **web** directory of the **main** branch using the Other preset. Use Python 3.12 and [requirements.txt](web/requirements.txt). Production needs a pooled PostgreSQL DATABASE_URL and a random SESSION_SECRET in Vercel. Startup creates missing tables without clearing existing data.
+
+Local development in PowerShell from the repository root:
 
 ```powershell
-Set-Location web
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r web/requirements.txt
+.\.venv\Scripts\python.exe tests/test_portal.py
+Set-Location web
 $env:LOCAL_TEST = "1"
-.\.venv\Scripts\python.exe -m api.system
+..\.venv\Scripts\python.exe -m api.system
 ```
 
-Open http://127.0.0.1:5187. With no DATABASE_URL set, this test mode uses web/local.db. It is disabled on Vercel. The separate desktop program still requires the original Tkinter, MySQL and desktop dependencies. Set MYSQL_PASSWORD in the desktop environment before running login.py. Rotate any previously published database password.
+Open http://127.0.0.1:5187. With DATABASE_URL unset, local test mode uses web/local.db. Run the isolated role and report tests with the command above. The desktop entry point is login.py and uses the original Tkinter and MySQL dependencies with MYSQL_PASSWORD in the environment.
+
+The browser assets include locally hosted [Inter](web/public/Inter-LICENSE.txt) and [Lucide](web/public/Lucide-LICENSE.txt).

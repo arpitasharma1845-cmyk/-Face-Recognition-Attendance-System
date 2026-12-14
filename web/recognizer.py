@@ -1,11 +1,12 @@
 """Shared camera processing from student.py, train.py and Face_reco.py."""
+
 import cv2
 import numpy as np
 
 
 def prepare_face(crop):
     face = cv2.resize(crop, (450, 450), interpolation=cv2.INTER_CUBIC)
-    kernel = np.array([[0,-1,0],[-1,5,-1],[0,-1,0]])
+    kernel = np.array([[0, -1, 0], [-1, 5, -1], [0, -1, 0]])
     return cv2.filter2D(face, -1, kernel)
 
 
