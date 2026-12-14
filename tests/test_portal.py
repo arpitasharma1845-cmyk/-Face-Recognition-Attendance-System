@@ -6,6 +6,8 @@ import tempfile
 import secrets
 import time
 import unittest
+from unittest.mock import patch
+import numpy as np
 from pathlib import Path
 
 folder = tempfile.TemporaryDirectory()
@@ -95,9 +97,58 @@ class PortalTest(unittest.TestCase):
         self.call(teacher, "lesson", 403, **dict(data, section="BCA B"))
         key = self.call(teacher, "lesson", **data)["key"]
         self.call(teacher, "lesson", 409, **data)
-        self.call(teacher, "mark", lesson=key, id=1, version=1, status="Present")
+        self.call(student, "capture", 403, id=1)
+        self.call(teacher, "capture", 403, id=1)
+        self.call(student, "open_scanner", 403, lesson=key, supervised=True)
+        self.call(student, "recognize", 403, lesson=key)
+        self.call(student, "course", 403)
+        self.call(teacher, "open_scanner", 400, lesson=key, supervised=False)
+        self.call(teacher, "open_scanner", 400, lesson=key, supervised=True)
+        # Use simulated model outputs to exercise the full scanner state machine.
+        vec = np.zeros(128, dtype=np.float32)
+        vec[0] = 1
+        with app.db.begin() as c:
+            uid = c.scalar(
+                app.sa.select(app.users.c.uid).where(
+                    app.users.c.email == "admin@example.org"
+                )
+            )
+            for n in range(1, 4):
+                c.execute(app.photos.insert().values(uid=uid, id=1, num=n, jpg=b"test"))
+                c.execute(
+                    app.vectors.insert().values(
+                        uid=uid, id=1, num=n, feature=vec.tobytes()
+                    )
+                )
+        first = self.call(admin, "open_scanner", lesson=key, supervised=True)
+        opened = self.call(teacher, "open_scanner", lesson=key, supervised=True)
+        live = {"lesson": key, "token": opened["token"]}
+        self.call(admin, "recognize", 409, lesson=key, token=first["token"])
+        self.call(student, "recognize", 403, **live)
+        self.call(teacher, "recognize", 409, lesson=key, token="old")
+
+        def frame(yaw):
+            with patch.object(
+                app,
+                "camera_frame",
+                return_value=({"vector": vec, "center": 0.5, "yaw": yaw}, None),
+            ):
+                return self.call(teacher, "recognize", **live)
+
+        with patch.object(app.secrets, "choice", return_value=1):
+            self.assertIn("Turn", frame(0)["message"])
+            time.sleep(0.5)
+            self.assertIn("Turn", frame(0)["message"])
+            self.assertIn("straight", frame(0.15)["message"])
+            time.sleep(0.4)
+            self.assertTrue(frame(0)["match"])
+            self.assertTrue(frame(0)["already"])
+        self.assertEqual(
+            self.call(student, "dashboard")["records"][0]["method"], "Face"
+        )
         self.call(teacher, "mark", 409, lesson=key, id=1, version=1, status="Absent")
         self.call(teacher, "close", lesson=key)
+        self.call(teacher, "recognize", 400, **live)
         self.call(teacher, "reopen", 403, lesson=key)
         self.assertEqual(len(self.call(student, "dashboard")["records"]), 1)
         self.assertEqual(

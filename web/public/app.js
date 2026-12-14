@@ -146,18 +146,41 @@ function closeModal() {
   stopMedia();
   modal.close();
   modal.replaceChildren();
+  if (changed && D) {
+    changed = false;
+    refresh().catch(warn);
+  }
 }
 modal.oncancel = (ev) => {
   ev.preventDefault();
   closeModal();
 };
 function authView(step = "login") {
+  const role = location.pathname.slice(1);
+  const labels = { admin: "Admin", teacher: "Teacher", student: "Student" };
+  const label = Object.hasOwn(labels, role) ? labels[role] : "";
+  const descriptions = {
+    admin: "Manage courses, student details and face enrollment.",
+    teacher: "Start supervised classroom attendance and review your register.",
+    student: "Check your own attendance and download reports.",
+  };
+
   mode = step;
   const login = mode === "login",
     join = mode === "register";
   app.innerHTML = `<main class="auth"><section class="authLeft">${logo}<form id="auth">
- <h1>${login ? "Welcome back" : join ? "Activate your account" : "Reset your password"}</h1>
- <p>${login ? "Sign in to your attendance workspace." : join ? "Use the email associated with your invitation." : "Enter your email and private recovery key."}</p>
+ <h1>${login ? (label ? label + " portal" : "Welcome back") : join ? "Activate your account" : "Reset your password"}</h1>
+ <p>${login ? (label ? descriptions[role] : "Sign in to your attendance workspace.") : join ? "Use the email associated with your invitation." : "Enter your email and private recovery key."}</p>
+ ${
+   login
+     ? `<div class="roles">${Object.entries(labels)
+         .map(
+           ([k, v]) =>
+             `<a class="${k === role ? "active" : ""}" href="/${k}">${v}</a>`,
+         )
+         .join("")}</div>`
+     : ""
+ }
  ${join ? field("Full name", "name", "", "text", 'required maxlength="80" autocomplete="name"') : ""}
  ${field("Email address", "email", "", "email", 'required placeholder="you@college.edu" autocomplete="username"')}
  ${!login && !join ? field("Recovery key", "code", "", "password") : ""}
@@ -165,7 +188,7 @@ function authView(step = "login") {
  ${login ? btn("Forgot password?", "recover", "", "link") : ""}<p class="error" role="alert" id="err"></p>
  ${submit(login ? "Sign in" : join ? "Activate account" : "Reset password", "arrow-right")}
  ${login ? `<div class="hint">${icon("mail")}<span><b>Joining a class?</b> Open your private invitation link to set up your account.</span></div>` : btn("Back to sign in", "login", "arrow-left", "link")}
- </form><small>${icon("shield-check", 16)} Admin, teacher and student access</small></section>
+ </form><small>${icon("shield-check", 16)} Your account determines your access</small></section>
  <section class="art"><div class="artInner"><div class="kicker">${icon("scan-face", 21)} FACE RECOGNITION ATTENDANCE</div><h2>Every class.<br><em>Every check-in.</em></h2>
  <p>Take attendance, review class trends and follow each student’s progress in one place.</p>
  <div class="illustration" aria-hidden="true"><div class="orbit"></div><div class="identity"><div class="portrait"><div class="head"></div><div class="shoulder"></div><i></i></div><div class="idLines"><i></i><i></i><i></i></div><div class="barcode"></div></div><div class="floating">${icon("circle-check", 24)} Attendance recorded</div><div class="floatScan">${icon("scan-face", 44)}</div></div>
@@ -180,6 +203,7 @@ function recovery(code) {
 const titles = {
   overview: "Overview",
   students: "Students",
+  courses: "Courses & classes",
   attendance: "Attendance",
   reports: "Reports",
   access: "People & access",
@@ -187,8 +211,19 @@ const titles = {
   profile: "My profile",
 };
 function shell() {
+  if (location.pathname !== "/" + D.role)
+    history.replaceState(null, "", "/" + D.role);
+  titles.attendance = isStudent() ? "My attendance" : "Attendance";
+  titles.students = isAdmin() ? "Students" : "Class roster";
+  const roleNames = {
+    admin: "Administration",
+    teacher: "Teaching",
+    student: "Student hub",
+  };
+
   const links = [
     ["overview", "layout-dashboard"],
+    ...(isAdmin() ? [["courses", "book-open"]] : []),
     ...(!isStudent() ? [["students", "users"]] : []),
     ["attendance", "calendar-check-2"],
     ["reports", "chart-no-axes-combined"],
@@ -198,7 +233,7 @@ function shell() {
   ];
   app.innerHTML = `<div class="layout">
  <aside>${logo}<div class="workspace">${icon("school", 21)}<div><strong>${e(D.workspace)}</strong><small>${e(D.role)} portal</small></div></div>
- <div class="navTitle">WORKSPACE</div><nav>${links.map(([k, i]) => btn(titles[k], "nav", i, page === k ? "selected" : "", k)).join("")}</nav>
+ <div class="navTitle">${roleNames[D.role].toUpperCase()}</div><nav>${links.map(([k, i]) => btn(titles[k], "nav", i, page === k ? "selected" : "", k)).join("")}</nav>
  <div class="bottom">${btn("Help & guide", "help", "circle-help")}${btn("Sign out", "logout", "log-out")}</div></aside>
  <div class="shade" data-act="menu"></div>
  <main class="main"><div class="top">${btn("Menu", "menu", "menu", "icon mobile")}<strong>${titles[page]}</strong><div class="push"></div><span class="today">${icon("calendar-days", 16)}${pretty(D.day, true)}</span>${btn("Refresh", "refresh", "refresh-cw", "icon")}
@@ -207,6 +242,7 @@ function shell() {
   const render = {
     overview,
     students: studentsView,
+    courses: courseView,
     attendance: attendanceView,
     reports: reportsView,
     access: accessView,
@@ -315,7 +351,7 @@ function overview() {
         : (isAdmin() ? addStudent() : "") + (start ? "" : newSession()),
     ) +
     (start
-      ? `<div class="onboard"><div><h2>Set up your first class</h2><p>${isAdmin() ? "Add students with the same class name, invite a teacher, then start attendance." : "Ask your administrator to add students to your class."}</p></div>${btn("View guide", "help", "arrow-right")}</div>`
+      ? `<div class="onboard"><div><h2>Set up your first class</h2><p>${isAdmin() ? "Set up Courses & classes, add students and enroll faces. Invite a teacher to run classroom attendance." : "Ask your administrator to add students to your class."}</p></div>${btn("View guide", "help", "arrow-right")}</div>`
       : "") +
     (pupil && n !== null && n < D.minimum
       ? `<div class="alert">${icon("triangle-alert")} Your attendance is below the ${D.minimum}% target. Review your subject breakdown in Reports.</div>`
@@ -384,9 +420,23 @@ function studentsView() {
                 pct(rate(D.records.filter((r) => r.id === s.id))),
                 ...(isAdmin()
                   ? [
-                      s.samples
-                        ? tag(s.samples + " saved", "good")
-                        : tag("Not enrolled"),
+                      (s.samples
+                        ? tag(
+                            s.usable >= 3
+                              ? s.samples + " saved"
+                              : s.usable
+                                ? s.usable + " / 3"
+                                : s.samples + " previous",
+                            s.usable >= 3 ? "good" : "warn",
+                          )
+                        : "") +
+                        btn(
+                          s.usable >= 3 ? "Add samples" : "Enroll face",
+                          "enroll",
+                          "scan-face",
+                          "link",
+                          s.id,
+                        ),
                     ]
                   : []),
                 btn("Profile", "profile", "chevron-right", "link", s.id),
@@ -458,9 +508,22 @@ function editStudent(s = {}) {
   };
   show(
     s.id ? "Edit student" : "Add student",
-    `<form id="studentForm" data-id="${s.id || ""}"><datalist id="sections">${D.sections.map((v) => opt(v, v, "")).join("")}</datalist><div class="grid">${Object.entries(
-      data,
-    )
+    `<form id="studentForm" data-id="${s.id || ""}">${
+      D.courses.length
+        ? `<label>Use saved course${select(
+            "preset",
+            D.courses.map((c) => [c.section, c.course + " · " + c.section]),
+            s.section,
+            "Choose class to auto-fill",
+            true,
+          )}</label>`
+        : ""
+    }<datalist id="sections">${uniq([
+      ...D.sections,
+      ...D.courses.map((c) => c.section),
+    ])
+      .map((v) => opt(v, v, ""))
+      .join("")}</datalist><div class="grid">${Object.entries(data)
       .map(([k, v]) =>
         field(
           v,
@@ -573,7 +636,7 @@ function attendanceView() {
           ? btn("Reopen session", "reopen", "rotate-ccw")
           : tag("Closed")
         : (l.date === D.day
-            ? btn("Face check-in", "scan", "scan-face", "primary")
+            ? btn("Classroom scanner", "scan", "scan-face", "primary")
             : "") + btn("Close session", "closeSession", "circle-check"),
     ) +
     `<section class="card"><header><div class="actions">${["Present", "Absent", "Pending"].map((k) => tag(k + " · " + sum(list, k), { Present: "good", Absent: "bad", Pending: "warn" }[k])).join("")}</div>${btn("Report", "lessonReport", "file-down")}</header>${table(
@@ -609,7 +672,12 @@ function newLesson() {
   show(
     "Start a session",
     `<form id="lessonForm"><label>Class${select("section", D.sections, D.sections[0])}</label>${field("Subject", "subject", "", "text", 'required maxlength="65" list="subjects" placeholder="Computer networks"')}<datalist id="subjects">${uniq(
-      D.lessons.map((l) => l.subject),
+      uniq([
+        ...D.courses
+          .filter((c) => c.section === D.sections[0])
+          .flatMap((c) => c.subjects),
+        ...D.lessons.map((l) => l.subject),
+      ]),
     )
       .map((t) => opt(t, t, ""))
       .join("")}</datalist>
@@ -754,13 +822,8 @@ function settingsView() {
     heading("Settings", "Manage your profile and sign-in details.") +
     `<div class="duo">${isAdmin() ? `<section class="card padded"><h2>Workspace</h2><form id="prefs">${field("Institution name", "title", D.workspace, "text", 'required maxlength="70"')}${field("Low attendance threshold (%)", "minimum", D.minimum, "number", 'required min="1" max="100"')}${submit("Save changes")}</form></section>` : ""}
  <section class="card padded"><h2>Account</h2><div class="item">${person(D.name, D.email)}</div><div class="actions">${btn("Change password", "password", "key-round")}${btn("Sign out", "logout", "log-out")}</div></section></div>
- <section class="card padded"><h2>Privacy & recognition</h2><p>Enrollment stores cropped face samples in this workspace. Camera frames are processed on the server. A movement check cannot guarantee identity. Verify each match or take attendance manually. All times use IST.</p>${isAdmin() ? btn("Delete workspace", "remove", "trash-2", "danger") : ""}</section>`
+ <section class="card padded"><h2>Privacy & recognition</h2><p>Enrollment stores cropped face samples in this workspace. Camera frames are processed on the server. A movement check cannot guarantee identity. Only staff can open the classroom scanner. Supervise it in person, review automatic marks and correct mistakes manually. All times use IST.</p>${isAdmin() ? btn("Delete workspace", "remove", "trash-2", "danger") : ""}</section>`
   );
-}
-function stopMedia() {
-  generation++;
-  media?.getTracks().forEach((t) => t.stop());
-  media = null;
 }
 async function gallery(id, n = 0) {
   const s = byId(id),
@@ -771,124 +834,507 @@ async function gallery(id, n = 0) {
     `<div class="gallery">${data.items.map((item) => `<img alt="Sample ${item.num}" src="data:image/jpeg;base64,${item.image}">`).join("")}</div><div class="actions">${n ? btn("Previous", "prev", "arrow-left", "", id) : ""}${(n + 1) * 6 < s.samples ? btn("Next", "next", "arrow-right", "", id) : ""}${btn("Delete samples", "clear", "trash-2", "danger", id)}</div>`,
   );
 }
-function cameraView(id) {
-  const s = id ? byId(id) : null;
-  show(
-    s ? "Enroll " + s.name : "Face check-in",
-    `<div class="viewport"><video muted autoplay playsinline></video><div class="guide"></div></div><p class="scanStatus" role="status">${s ? "Capture up to 8 samples at a time. " + s.samples + " of 100 saved." : "Center one face, then follow the movement prompt."}</p>
- <label class="consent"><input type="checkbox" id="consent">${s ? "I have permission to send frames to the server and store cropped samples for face recognition." : "I have consent to send frames for recognition. I will verify the match before marking attendance."}</label>
- <div class="actions" id="controls">${btn("Start camera", "begin", "camera", "primary", id)}${btn("Cancel", "dismiss")}</div>`,
+let scanner = null,
+  watchdog = null,
+  changed = false;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function stopMedia() {
+  generation++;
+  clearTimeout(watchdog);
+  if (scanner) {
+    const body = JSON.stringify({ action: "stop_scanner", ...scanner });
+    scanner = null;
+    fetch("/api/system", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Attendance": "1" },
+      body,
+      keepalive: true,
+    }).catch(() => {});
+  }
+  media?.getTracks().forEach((t) => t.stop());
+  media = null;
+  const v = $("#feed");
+  if (v) {
+    v.pause();
+    v.srcObject = null;
+    v.hidden = true;
+  }
+}
+function cameraControls(id) {
+  return (
+    btn(
+      id ? "Open camera" : "Open classroom camera",
+      "begin",
+      "camera",
+      "primary",
+      id,
+    ) + btn("Done", "dismiss")
   );
 }
-async function begin(id) {
-  if (!$("#consent").checked) throw Error("Please confirm consent first.");
-  const ticket = ++generation,
-    video = $("video"),
-    status = $(".scanStatus"),
-    controls = $("#controls");
-  const s = id ? byId(id) : null;
-  const target = s ? Math.min(8, 100 - s.samples) : 0;
-  if (s && target <= 0)
-    throw Error(
-      "Sample limit reached. Delete previous samples to start again.",
-    );
-  let count = 0,
-    attempt = 0,
-    last = performance.now();
-  const currentRun = () => ticket === generation && modal.open;
+function cameraView(id) {
+  const s = id ? byId(id) : null,
+    l = D.lessons.find((r) => r.key === current);
+  if (isStudent() || (id && !isAdmin())) return;
+  changed = false;
+  show(
+    s ? "Enroll face · " + s.name : "Classroom scanner",
+    `
+ <div class="camInfo">${s ? person(s.name, "Roll " + s.roll + " · " + s.section) : person(l.subject, l.section + " · " + l.period)}<span id="counter">${s ? s.samples + " saved" : "10 min window"}</span></div>
+ <div class="viewport"><video id="feed" muted autoplay playsinline hidden></video>
+ <div id="cameraIdle">${icon("camera", 36)}<b>Camera off</b><small>Confirm permission below, then open the camera.</small></div><div class="guide" hidden></div></div>
+ <div class="scanStatus" role="status">${s ? "Save 3–5 clear samples of one person. Each accepted image is saved immediately." : "Use only on a staff-controlled device in the classroom. Wait for a green Present message before the next student."}</div>
+ <div id="thumbs"></div><div class="camFields">
+ <label>Camera<select id="lens"><option value="user">Front / default</option><option value="environment">Rear camera</option></select></label>
+ <div class="actions" id="controls">${cameraControls(id)}</div></div>
+ <label class="consent"><input type="checkbox" id="consent">${s ? "I have permission to send frames to the server and save cropped samples for recognition." : "I am supervising this classroom, have permission to process faces and will review automatic marks."}</label>
+ ${s ? `<label class="fallback">${icon("camera", 16)} Use phone camera or select enrollment photos<input id="photoPick" data-id="${s.id}" type="file" accept="image/*" capture="user" multiple></label>` : ""}
+ <details><summary>Camera not opening?</summary><p>Open this page in Chrome, Edge or Safari. Allow the camera in site and device settings. Close other camera apps and check the lens cover. Select a different camera above, then retry.</p>${btn("Copy portal address", "copyPortal", "copy", "link")}</details>`,
+    true,
+  );
+  listCameras();
+}
+async function listCameras() {
+  const picker = $("#lens");
+  if (!picker || !navigator.mediaDevices?.enumerateDevices) return;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: "user",
-        width: { ideal: 640 },
-        height: { ideal: 480 },
-      },
-      audio: false,
-    });
-    if (!currentRun()) {
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+      (x) => x.kind === "videoinput" && x.deviceId,
+    );
+    if (!picker.isConnected) return;
+    const was = picker.value;
+    while (picker.options.length > 2) picker.remove(2);
+    devices.forEach((cam, i) =>
+      picker.add(
+        new Option(cam.label || "Camera " + (i + 1), "id:" + cam.deviceId),
+      ),
+    );
+    if ([...picker.options].some((o) => o.value === was)) picker.value = was;
+  } catch {}
+}
+function cameraMessage(err) {
+  return (
+    {
+      NotAllowedError:
+        "Camera permission blocked. Allow Camera for this site in your browser and device settings. If using an in-app browser, open this link in Chrome or Safari.",
+      NotReadableError:
+        "Camera busy or unavailable. Close other camera apps, check the privacy shutter, or select another camera.",
+      AbortError: "The camera stopped while opening. Wait a moment and retry.",
+      NotFoundError:
+        "No camera found. Connect a webcam or open the portal on your phone.",
+      OverconstrainedError:
+        "The selected camera is unavailable. Try Front / default.",
+    }[err.name] || err.message
+  );
+}
+function setStatus(text, ok = false) {
+  const status = $(".scanStatus");
+  if (status) {
+    status.textContent = text;
+    status.classList.toggle("scanned", ok);
+  }
+}
+function idle(id, msg) {
+  stopMedia();
+  if (!$("#feed")) return;
+  $("#cameraIdle").hidden = false;
+  $(".guide").hidden = true;
+  $("#controls").innerHTML = cameraControls(id);
+  $("#lens").disabled = false;
+  if ($("#photoPick")) $("#photoPick").disabled = false;
+  setStatus(msg);
+  listCameras();
+}
+async function deadline(promise, delay, message) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error(message)), delay);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function getCamera(choice, live) {
+  if (!navigator.mediaDevices?.getUserMedia)
+    throw Error(
+      "This browser does not support camera access. Open this HTTPS link directly in Chrome, Edge or Safari.",
+    );
+  let explicit = choice.startsWith("id:");
+  const prefs = explicit
+    ? { deviceId: { exact: choice.slice(3) } }
+    : {
+        facingMode: { ideal: choice },
+        width: { ideal: 960 },
+        height: { ideal: 720 },
+      };
+  for (let tryNo = 0; tryNo < 2; tryNo++) {
+    try {
+      const request = navigator.mediaDevices.getUserMedia({
+        video: tryNo ? true : prefs,
+        audio: false,
+      });
+      request.then(
+        (s) => {
+          if (!live()) s.getTracks().forEach((t) => t.stop());
+        },
+        () => {},
+      );
+      return await deadline(
+        request,
+        16000,
+        "No camera response. Check the permission prompt, or open this page directly in Chrome, Edge or Safari.",
+      );
+    } catch (err) {
+      if (
+        explicit ||
+        tryNo ||
+        !live() ||
+        ![
+          "NotReadableError",
+          "NotFoundError",
+          "AbortError",
+          "OverconstrainedError",
+        ].includes(err.name)
+      )
+        throw err;
+      setStatus("Retrying with the default camera…");
+      await sleep(600);
+      if (!live()) throw Error("Camera cancelled.");
+    }
+  }
+}
+function imageFrame(source) {
+  const w = source.videoWidth || source.width,
+    h = source.videoHeight || source.height;
+  if (!w || !h)
+    throw Error(
+      "Camera is not returning video. Choose another camera and retry.",
+    );
+  const canvas = document.createElement("canvas"),
+    ratio = Math.min(1, 800 / Math.max(w, h));
+  canvas.width = Math.round(w * ratio);
+  canvas.height = Math.round(h * ratio);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  let max = 0,
+    min = 255;
+  for (let i = 0; i < pixels.length; i += 188) {
+    max = Math.max(max, pixels[i + 1]);
+    min = Math.min(min, pixels[i + 1]);
+  }
+  if (max < 11 || max - min < 5) return null;
+  return canvas;
+}
+const jpeg = (canvas) =>
+  new Promise((resolve, reject) =>
+    canvas.toBlob(
+      (blob) =>
+        blob
+          ? resolve(blob)
+          : reject(Error("Could not read this camera frame.")),
+      "image/jpeg",
+      0.9,
+    ),
+  );
+function sampleFeedback(s, r) {
+  if (!r.count) {
+    setStatus(r.message);
+    return false;
+  }
+  changed = true;
+  s.samples = r.count;
+  s.usable = r.usable;
+  $("#counter").textContent = s.samples + " saved";
+  const image = new Image();
+  image.src = "data:image/jpeg;base64," + r.preview;
+  image.alt = "Saved sample " + r.count;
+  $("#thumbs").append(image);
+  setStatus(
+    r.usable < 3
+      ? "Saved · " +
+          (3 - r.usable) +
+          " more needed. Change your angle slightly."
+      : "Ready for attendance · " + r.count + " saved.",
+    true,
+  );
+  return true;
+}
+async function uploadSamples(input) {
+  const files = [...input.files].slice(0, 5);
+  input.value = "";
+  if (!$("#consent").checked)
+    throw Error("Confirm permission before selecting photos.");
+  const s = byId(input.dataset.id),
+    token = ++generation;
+  let n = 0;
+  input.disabled = true;
+  $("#controls").innerHTML = btn("Done", "dismiss");
+  try {
+    for (const file of files) {
+      if (file.size > 16000000) throw Error("Use an image smaller than 16 MB.");
+      const bitmap = await createImageBitmap(file, {
+        imageOrientation: "from-image",
+      });
+      const canvas = imageFrame(bitmap);
+      bitmap.close();
+      if (token !== generation) return;
+      if (!canvas)
+        throw Error("The image appears blank. Try a brighter photo.");
+      const frame = await jpeg(canvas);
+      if (token !== generation || !$("#consent").checked) return;
+      const r = await api("capture", { id: s.id }, { frame });
+      if (token !== generation) return;
+      if (sampleFeedback(s, r)) n++;
+    }
+    if (n === files.length && n > 0)
+      setStatus(
+        n +
+          " saved. " +
+          (s.usable >= 3
+            ? "Ready for attendance."
+            : "Capture more angles to reach 3 samples."),
+        true,
+      );
+  } finally {
+    if (token === generation) {
+      input.disabled = false;
+      $("#controls").innerHTML = cameraControls(s.id);
+    }
+  }
+}
+async function begin(id) {
+  if (!$("#consent").checked)
+    throw Error("Confirm permission first using the checkbox below.");
+  const s = id ? byId(id) : null,
+    video = $("#feed"),
+    pick = $("#lens"),
+    choice = pick.value;
+  if (s && s.samples >= 100)
+    throw Error(
+      "Sample limit reached. Review saved samples before replacing them.",
+    );
+  const ticket = ++generation;
+  const live = () => generation === ticket && modal.open && video.isConnected;
+  $("#controls").innerHTML = btn("Stop camera", "stop", "x");
+  pick.disabled = true;
+  if ($("#photoPick")) $("#photoPick").disabled = true;
+  let count = 0,
+    lastTime = -1,
+    stale = 0;
+  const target = s ? Math.min(5, 100 - s.samples) : 0;
+  try {
+    setStatus("Opening camera… Allow access if prompted.");
+    const stream = await getCamera(choice, live);
+    if (!live()) {
       stream.getTracks().forEach((t) => t.stop());
       return;
     }
     media = stream;
+    video.muted = true;
+    video.playsInline = true;
+    video.hidden = false;
     video.srcObject = stream;
-    await video.play();
-    if (!currentRun()) return;
-    controls.innerHTML = btn("Stop camera", "stop", "x");
-    const canvas = document.createElement("canvas"),
-      ratio = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
-    canvas.width = Math.round(video.videoWidth * ratio);
-    canvas.height = Math.round(video.videoHeight * ratio);
-    const ctx = canvas.getContext("2d");
-    while (currentRun() && performance.now() - last < 90000) {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const frame = await new Promise((cb) =>
-        canvas.toBlob(cb, "image/jpeg", 0.92),
+    video.classList.toggle("unmirror", choice === "environment");
+    const track = stream.getVideoTracks()[0];
+    track.onended = () => {
+      if (live())
+        idle(id, "Camera disconnected. Please reconnect or switch cameras.");
+    };
+    await deadline(
+      video.play(),
+      6500,
+      "The camera did not start. Check other apps or switch the camera.",
+    );
+    if (!live()) return;
+    listCameras();
+    let start = performance.now();
+    while (
+      live() &&
+      (video.readyState < 2 || !video.videoWidth || !imageFrame(video))
+    ) {
+      if (performance.now() - start > 5000)
+        throw Error(
+          "Blank camera feed. Uncover the lens, add light, or choose a different camera.",
+        );
+      setStatus("Waiting for a visible camera frame…");
+      await sleep(180);
+    }
+    if (!live()) return;
+    $("#cameraIdle").hidden = true;
+    $(".guide").hidden = false;
+    const until = performance.now() + (s ? 120000 : 600000);
+    watchdog = setTimeout(
+      () => {
+        if (live()) idle(id, "Camera window ended. Start again if needed.");
+      },
+      s ? 120000 : 600000,
+    );
+    if (!s) {
+      setStatus("Preparing enrolled students for this class…");
+      const opened = await api("open_scanner", {
+        lesson: current,
+        supervised: true,
+      });
+      if (!live()) {
+        await api("stop_scanner", { lesson: current, token: opened.token });
+        return;
+      }
+      scanner = { lesson: current, token: opened.token };
+      setStatus(
+        opened.ready + " of " + opened.total + " enrolled. One face at a time.",
       );
-      if (!currentRun()) return;
+      await sleep(950);
+    }
+    while (live() && performance.now() < until) {
+      const canvas = imageFrame(video);
+      if (!canvas || lastTime === video.currentTime) {
+        if (!stale) stale = performance.now();
+        if (performance.now() - stale > 4500)
+          throw Error(
+            "Blank or frozen camera feed. Close other video apps and select a different camera.",
+          );
+        setStatus("Waiting for video. Check the lens and lighting.");
+        await sleep(250);
+        continue;
+      }
+      lastTime = video.currentTime;
+      stale = 0;
+      const frame = await jpeg(canvas);
+      if (!live()) return;
+      if (!s)
+        $("#counter").textContent =
+          Math.ceil((until - performance.now()) / 60000) + " min left";
       const result = await api(
         s ? "capture" : "recognize",
-        s ? { id } : { lesson: current, restart: attempt++ === 0 ? "1" : "0" },
+        s ? { id } : scanner,
         { frame },
       );
-      if (!currentRun()) return;
-      if (result.match) {
-        stopMedia();
-        show(
-          "Verify the match",
-          `<p>Confirm the student in front of you matches this record.</p>${person(result.name, "Roll " + result.roll)}<div class="actions">${btn("Confirm present", "confirmFace", "check", "primary", result.id + "|" + result.version)}${btn("Try again", "scan", "rotate-ccw")}${btn("Cancel", "dismiss")}</div>`,
-        );
-        return;
+      if (!live()) return;
+      if (s) {
+        if (sampleFeedback(s, result)) count++;
+        if (count >= target) {
+          idle(id, "");
+          setStatus(
+            "Saved " + count + " samples. Ready for classroom attendance.",
+            true,
+          );
+          $("#controls").innerHTML =
+            btn("View samples", "gallery", "camera", "", s.id) +
+            btn("Done", "dismiss", "check", "primary");
+          await refresh();
+          return;
+        }
+      } else {
+        let msg = result.message;
+        if (video.classList.contains("unmirror"))
+          msg = msg.replace(/left|right/g, (t) =>
+            t === "left" ? "right" : "left",
+          );
+        setStatus(msg, !!result.match);
+        if (result.match) {
+          changed = true;
+          await refresh();
+          await sleep(1700);
+        }
       }
-      if (result.done) {
-        stopMedia();
-        closeModal();
-        toast(result.message);
-        return;
-      }
-      if (result.count) {
-        count++;
-        s.samples = result.count;
-        status.textContent =
-          "Saved " + count + " of " + target + " · Change your angle slightly.";
-        if (count >= target) break;
-      } else status.textContent = result.message;
-      await new Promise((r) => setTimeout(r, 450));
+      await sleep(s ? 700 : 470);
     }
-    if (!currentRun()) return;
-    stopMedia();
-    if (s && count) {
-      status.textContent = "Samples saved. Training recognition model…";
-      controls.innerHTML = "";
-      await api("train");
-      if (modal.contains(status)) {
-        closeModal();
-        await refresh();
-        toast("Face enrolled and recognition ready.");
-      }
-    } else {
-      status.textContent = "Camera timed out. Please try again.";
-      controls.innerHTML = btn("Retry", "begin", "camera", "primary", id);
-    }
+    if (live()) idle(id, "Time window ended. Start again if needed.");
   } catch (err) {
-    if (modal.contains(status)) {
-      stopMedia();
-      status.textContent =
-        err.name === "NotAllowedError"
-          ? "Allow camera access in your browser and retry."
-          : err.message;
-      controls.innerHTML =
-        btn("Retry", "begin", "camera", "primary", id) +
-        btn("Close", "dismiss");
-    }
+    if (live()) idle(id, cameraMessage(err));
   }
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && media) {
-    closeModal();
-    toast("Camera stopped.");
+    idle(
+      $("#photoPick")?.dataset.id || "",
+      "Paused while the page was hidden. Start the camera again.",
+    );
   }
 });
 window.addEventListener("pagehide", stopMedia);
+
+function courseView() {
+  const library = [...D.courses];
+  for (const s of D.students)
+    if (!library.some((c) => c.section === s.section))
+      library.push({ ...s, subjects: [] });
+  return (
+    heading(
+      "Courses & classes",
+      "Set up course details once, then select the class when adding students.",
+      btn("Add course", "course", "plus", "primary"),
+    ) +
+    `<section class="card">${
+      library.length
+        ? table(
+            [
+              "Course",
+              "Section",
+              "Year & semester",
+              "Subjects",
+              "Students",
+              "",
+            ],
+            library.map((c) =>
+              row(
+                person(c.course, c.department),
+                e(c.section),
+                e(c.year + " · " + c.semester),
+                e(c.subjects.join(", ") || "—"),
+                D.students.filter((s) => s.section === c.section).length,
+                btn("Edit", "course", "pencil", "link", c.section),
+              ),
+            ),
+          )
+        : empty(
+            "Add your first course",
+            "Give each class a unique section name, such as BCA 2026 A.",
+            "book-open",
+          )
+    }</section>`
+  );
+}
+function courseForm(key) {
+  const c =
+    D.courses.find((c) => c.section === key) ||
+    D.students.find((s) => s.section === key) ||
+    {};
+  show(
+    key ? "Edit course" : "Add course",
+    `<form id="courseForm">
+ <div class="grid">${field("Course name", "course", c.course, "text", 'required placeholder="BCA"')}${field("Class / section", "section", c.section, "text", 'required placeholder="BCA 2026 A" ' + (key ? "readonly" : ""))}
+ ${field("Department", "department", c.department)}${field("Year", "year", c.year)}${field("Semester", "semester", c.semester)}</div>
+ ${field("Subjects, separated by commas", "subjects", (c.subjects || []).join(", "), "text", 'required placeholder="Networks, Data Structures"')}
+ <p>Use a unique section for each cohort. Changes update the academic details for all students in this section.</p>
+ ${submit("Save course")}</form>`,
+    true,
+  );
+}
+function applyClass(name) {
+  const item =
+    D.courses.find((c) => c.section === name) ||
+    D.students.find((s) => s.section === name);
+  const form = $("#studentForm");
+  if (form && item) {
+    for (const k of ["course", "department", "semester", "year"])
+      form.elements[k].value = item[k] || "";
+  }
+  const list = $("#subjects");
+  if (list)
+    list.innerHTML = uniq([
+      ...(item?.subjects || []),
+      ...D.lessons.filter((l) => l.section === name).map((l) => l.subject),
+    ])
+      .map((t) => opt(t, t, ""))
+      .join("");
+}
+
 async function save(action, data, msg) {
   await api(action, data);
   await refresh();
@@ -897,6 +1343,12 @@ async function save(action, data, msg) {
 }
 async function action(a, id, el) {
   switch (a) {
+    case "copyPortal":
+      await navigator.clipboard.writeText(location.origin + "/" + D.role);
+      el.textContent = "Address copied";
+      return;
+    case "course":
+      return courseForm(id);
     case "menu":
       return $(".layout").classList.toggle("open");
     case "nav":
@@ -906,9 +1358,7 @@ async function action(a, id, el) {
       return refresh();
     case "dismiss":
     case "stop": {
-      const camera = !!$("video");
       closeModal();
-      if (camera) await refresh();
       return;
     }
     case "login":
@@ -937,7 +1387,7 @@ async function action(a, id, el) {
         "Portal guide",
         isStudent()
           ? "<p>Open My attendance for your own register. Use Reports to filter dates and download a copy. Ask your teacher about corrections.</p>"
-          : "<h3>1. Prepare the class</h3><p>The admin adds students with a shared class name. Invite members under People & access. Send each link privately to its intended recipient.</p><h3>2. Take attendance</h3><p>Start a subject and period in Attendance. Mark each row manually or choose Face check-in for today. Enroll with consent in Students → Profile → Capture face. The model trains automatically.</p><h3>3. Review</h3><p>Close the session to mark remaining students absent. The admin can reopen it for corrections. Reports include only recorded marks in percentages.</p>",
+          : "<h3>1. Prepare the class</h3><p>The admin saves courses and sections, then adds students and enrolls faces. Invite members under People & access. Send each link privately to its intended recipient.</p><h3>2. Take attendance</h3><p>Start a subject and period in Attendance. For today, use Classroom scanner on a supervised staff device. Each enrolled student comes to the camera and follows a head-turn prompt. A verified match marks Present automatically. Admins enroll faces under Students → Enroll face. Use manual attendance for exceptions.</p><h3>3. Review</h3><p>Close the session to mark remaining students absent. The admin can reopen it for corrections. Reports include only recorded marks in percentages.</p>",
       );
     case "newSession":
       return newLesson();
@@ -953,15 +1403,12 @@ async function action(a, id, el) {
       return;
     case "reopen":
       return save("reopen", { lesson: current }, "Session reopened.");
-    case "mark":
-    case "confirmFace": {
+    case "mark": {
       const [i, value] = id.split("|"),
-        face = a === "confirmFace",
         r = D.records.find((r) => r.id === Number(i) && r.lesson === current);
       if (!r) throw Error("Refresh the session and try again.");
-      if (!face && value === r.status) return;
+      if (value === r.status) return;
       if (
-        !face &&
         r.status !== "Pending" &&
         !confirm("Change " + r.name + " to " + value + "?")
       )
@@ -971,9 +1418,8 @@ async function action(a, id, el) {
         {
           id: i,
           lesson: current,
-          status: face ? "Present" : value,
-          version: face ? Number(value) : r.version,
-          face,
+          status: value,
+          version: r.version,
         },
         "Attendance updated.",
       );
@@ -1073,7 +1519,20 @@ document.addEventListener("input", (ev) => {
 });
 document.addEventListener("change", (ev) => {
   const t = ev.target;
-  if (t.id === "consent" && !t.checked && media) {
+  if (t.id === "photoPick") {
+    uploadSamples(t).catch(warn);
+    return;
+  }
+  if (t.name === "preset" && t.value) {
+    $("#studentForm").elements.section.value = t.value;
+    applyClass(t.value);
+    return;
+  }
+  if (t.name === "section") {
+    applyClass(t.value);
+    return;
+  }
+  if (t.id === "consent" && !t.checked) {
     stopMedia();
     closeModal();
     return;
@@ -1105,6 +1564,8 @@ document.addEventListener("submit", (ev) => {
         await refresh();
         return;
       }
+      case "courseForm":
+        return save("course", values, "Course saved.");
       case "studentForm": {
         await api(id ? "update" : "add", {
           ...values,
@@ -1113,7 +1574,13 @@ document.addEventListener("submit", (ev) => {
         search = studentClass = "";
         await refresh();
         closeModal();
-        toast("Student saved.");
+        if (!id) {
+          show(
+            "Student saved",
+            person(values.name, values.section + " · " + values.roll) +
+              `<p>Save at least 3 face samples to enable automatic classroom attendance. Enrollment does not mark attendance.</p><div class="actions">${btn("Enroll face", "enroll", "scan-face", "primary", Number(values.id))}${btn("Later", "dismiss")}</div>`,
+          );
+        } else toast("Student saved.");
         return;
       }
       case "lessonForm": {

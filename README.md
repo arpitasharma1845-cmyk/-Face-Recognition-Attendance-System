@@ -2,7 +2,9 @@
 
 [Open FaceAttend](https://attendance-system-omega-ten.vercel.app/)
 
-The [web app](web/) and the original Tkinter desktop application share [OpenCV LBPH training and prediction](web/recognizer.py). The web app runs on Flask, PostgreSQL and Vercel with a responsive browser interface.
+[Admin portal](https://attendance-system-omega-ten.vercel.app/admin) · [Teacher portal](https://attendance-system-omega-ten.vercel.app/teacher) · [Student portal](https://attendance-system-omega-ten.vercel.app/student)
+
+The web application uses Flask, PostgreSQL, OpenCV and a responsive browser interface. The desktop Tkinter app retains its original LBPH pipeline. The web [face engine](web/face_engine.py) uses [OpenCV Zoo YuNet](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet) for detection and [SFace](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface) for aligned face features. Model files and licenses are bundled in web/weights. No external recognition service receives camera frames.
 
 ## Roles and setup
 
@@ -15,7 +17,7 @@ The [web app](web/) and the original Tkinter desktop application share [OpenCV L
 Existing accounts remain administrators of their own workspaces. An administrator invitation creates a new empty workspace. Each email can have one account. Registration requires a private single-use invitation. Save your recovery key when activating your account. Use it with Forgot password to recover access. Changing your password also rotates your recovery key.
 
 1. In **Settings**, name your institution and choose the attendance target. It starts at 75%.
-2. Under **Students**, add a student with a unique ID, roll and email. Use the same class name for everyone in a section. A class name is also an access boundary. Keep names distinct across cohorts.
+2. Save a course, department, unique section, semester and subjects in **Courses & classes**. Under **Students**, select that course to add a student with a unique ID, roll and email. Use the same class name for everyone in a section. A class name is also an access boundary. Keep names distinct across cohorts.
 3. Under **People & access**, invite a teacher to a class or a student to their own profile. Send each link privately to its intended recipient. Invitations expire in 48 hours. The app does not send email. Cancel pending invitations or suspend active members here.
 4. Open **Attendance → Start session**. Choose a date, class, subject and period. This captures the current class roster. Mark students individually or use the camera for today's session.
 5. Review the register before closing. Remaining pending entries become absent. Admins can reopen a session to correct errors. Times are in IST. Refresh to see another device's latest changes.
@@ -23,9 +25,12 @@ Existing accounts remain administrators of their own workspaces. An administrato
 
 ## Face enrollment and privacy
 
-With the participant's permission, choose **Students → Profile → Capture face**. Up to eight cropped samples are collected per batch. The server trains automatically on completion or at the next scan if samples change. Samples can be reviewed and deleted from the profile. Deleting a student retains historical records.
+1. With permission, an administrator opens **Students → Enroll face** or follows the prompt after saving a new student. Use **Open camera** and vary your angle slightly. Save at least three clear samples of the same person. Each accepted crop is saved immediately and its preview is displayed. Only the admin has the enrollment photo fallback.
+2. If video stays blank, uncover the lens, close other camera apps, select another device and allow camera access in a regular HTTPS browser. Use the enrollment fallback on a phone if needed. Review or remove samples from the student profile. Deleting a student retains historical marks.
+3. In the room, an administrator or assigned teacher opens **Attendance → Start session → Classroom scanner** on a staff-controlled device. Use only for today's class. Supervise one participant at a time. The student looks ahead, turns slightly as requested, then looks straight again. The server marks a confident match Present automatically and leaves existing marks unchanged. The teacher reviews exceptions and can correct a mark manually.
+4. A scanner expires after ten minutes. Opening a new scanner for the same session replaces the previous one. Close the session to stop scanning and mark remaining pending students absent. The student portal cannot start scanners, submit frames or edit the register. Visiting a staff URL does not grant staff privileges.
 
-For a face check-in, a staff member starts the camera, asks the participant to follow the randomized movement prompt and checks the proposed match before confirming. This is a basic movement check. It cannot reliably prevent spoofing or incorrect matches. Manual attendance is available. Camera frames are sent to the server. Enrollment samples and the compressed classifier are stored in the workspace database.
+The camera sends frames to the application's server over HTTPS. The database stores cropped enrollment samples, face features, attendance and activity logs. Existing samples are indexed when a staff member starts a scanner. Older or poor-quality images may need fresh enrollment. The head-turn prompt is a basic movement check. It cannot establish physical location or reliably prevent spoofing, replay, or inaccurate recognition. Staff must keep the device under supervision, inspect the register, and provide manual attendance where appropriate.
 
 This project is intended for small classes and supervised pilots. Registration uses invitation links without separate email verification. Review identity verification, consent, data retention, backups, recognition accuracy, accessibility and load limits with your institution before a wider rollout. Never publish credentials, face samples or access links.
 

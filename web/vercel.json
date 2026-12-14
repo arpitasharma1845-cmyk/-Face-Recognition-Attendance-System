@@ -2,9 +2,14 @@
   "functions": {
     "api/system.py": {
       "maxDuration": 60,
-      "includeFiles": "api/haarcascade_frontalface_default.xml"
+      "includeFiles": "weights/**"
     }
   },
+  "rewrites": [
+    { "source": "/admin", "destination": "/index.html" },
+    { "source": "/teacher", "destination": "/index.html" },
+    { "source": "/student", "destination": "/index.html" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

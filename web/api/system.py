@@ -6,8 +6,6 @@ import io
 import os
 import re
 import secrets
-import tempfile
-import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
@@ -19,7 +17,7 @@ import sqlalchemy as sa
 from flask import Flask, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from recognizer import prepare_face, train_classifier, predict_face
+from face_engine import MIN_SAMPLES, compare, inspect_face, motion
 
 root = Path(__file__).resolve().parents[1]
 app = Flask(__name__, static_folder=None)
@@ -351,28 +349,231 @@ def authenticate(c, op, d):
     return {"name": user.name}
 
 
-def face_frame(enrolling):
+vectors = sa.Table(
+    "fa_vectors_v1",
+    meta,
+    owner(),
+    sid(),
+    C("num", I, primary_key=True, autoincrement=False),
+    C("feature", B),
+)
+stations = sa.Table(
+    "fa_stations",
+    meta,
+    owner(),
+    C("lesson", S, primary_key=True),
+    C("actor", I),
+    C("token", S),
+    C("expiry", sa.BigInteger),
+    C("state", sa.JSON),
+)
+courses = sa.Table(
+    "fa_courses",
+    meta,
+    owner(),
+    C("section", S, primary_key=True),
+    C("course", S),
+    C("department", S),
+    C("year", S),
+    C("semester", S),
+    C("subjects", sa.JSON),
+)
+
+
+def camera_frame():
     raw = request.files.get("frame")
     if not raw:
         raise Problem("No camera frame received.")
-    data = raw.read(500001)
-    if len(data) > 500000 or not data.startswith(b"\xff\xd8"):
-        raise Problem("Invalid camera frame.")
-    frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    if frame is None or max(frame.shape) > 1280:
-        raise Problem("Use a camera frame up to 1280 pixels.")
-    cascade = cv2.CascadeClassifier(
-        str(root / "api" / "haarcascade_frontalface_default.xml")
+    data = raw.read(850001)
+    if len(data) > 850000 or not data.startswith(b"\xff\xd8"):
+        raise Problem("Choose a valid camera image.")
+    return inspect_face(cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR))
+
+
+def references(c, uid):
+    result = {}
+    for i, feature in c.execute(
+        sa.select(vectors.c.id, vectors.c.feature).where(vectors.c.uid == uid)
+    ):
+        result.setdefault(i, []).append(np.frombuffer(feature, dtype=np.float32))
+    return result
+
+
+def index_previous(c, uid, ids):
+    """Use at most eight existing samples per missing profile, without editing the source images."""
+    for i in ids:
+        previous = set(
+            c.scalars(
+                sa.select(vectors.c.num).where(vectors.c.uid == uid, vectors.c.id == i)
+            )
+        )
+        if len(previous) >= MIN_SAMPLES:
+            continue
+        rows = c.execute(
+            sa.select(photos.c.num, photos.c.jpg)
+            .where(photos.c.uid == uid, photos.c.id == i)
+            .order_by(photos.c.num)
+            .limit(8)
+        )
+        for num, jpg in rows:
+            if num in previous:
+                continue
+            f, _ = inspect_face(
+                cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR),
+                legacy=True,
+            )
+            if f is None:
+                continue
+            c.execute(
+                vectors.insert().values(
+                    uid=uid, id=i, num=num, feature=f["vector"].tobytes()
+                )
+            )
+
+
+def enroll(c, uid, i):
+    face, msg = camera_frame()
+    if msg:
+        return dict(message=msg)
+    if abs(face["yaw"]) > 0.36:
+        return dict(message="Face the camera more directly.")
+    refs = references(c, uid)
+    vector = face["vector"]
+    own = refs.get(i, [])
+    if own:
+        sims = np.asarray(own) @ vector
+        if max(sims) > 0.9995:
+            return dict(message="Identical sample. Change your angle slightly.")
+        if max(sims) < 0.45:
+            return dict(
+                message="This face differs from prior samples. Check the selected profile."
+            )
+    for other, features in refs.items():
+        if other != i and max(np.asarray(features) @ vector) > 0.64:
+            return dict(
+                message="This face resembles another enrollment. Verify the student before continuing."
+            )
+    n = (
+        c.scalar(
+            sa.select(sa.func.max(photos.c.num)).where(
+                photos.c.uid == uid, photos.c.id == i
+            )
+        )
+        or 0
+    ) + 1
+    if n > 100:
+        raise Problem(
+            "This profile has 100 samples. Review the saved samples before replacing them."
+        )
+    crop = face["crop"]
+    size = min(1, 420 / max(crop.shape))
+    jpg = cv2.imencode(
+        ".jpg", cv2.resize(crop, None, fx=size, fy=size), [cv2.IMWRITE_JPEG_QUALITY, 91]
+    )[1].tobytes()
+    c.execute(photos.insert().values(uid=uid, id=i, num=n, jpg=jpg))
+    c.execute(vectors.insert().values(uid=uid, id=i, num=n, feature=vector.tobytes()))
+    c.execute(models.delete().where(models.c.uid == uid))
+    return dict(count=n, usable=len(own) + 1, preview=base64.b64encode(jpg).decode())
+
+
+def scanner(c, op, d, uid, actor, key, where, roster, log, lesson):
+    station = (stations.c.uid == uid) & (stations.c.lesson == key)
+    t = time.time()
+    if op == "open_scanner":
+        if d.get("supervised") is not True:
+            raise Problem("Start the scanner from the supervised classroom device.")
+        ids = [
+            i
+            for i in c.scalars(sa.select(marks.c.id).where(where))
+            if i in roster and section(roster[i]) == lesson.section
+        ]
+        enrolled = set(
+            c.scalars(
+                sa.select(photos.c.id)
+                .where(photos.c.uid == uid, photos.c.id.in_(ids))
+                .distinct()
+            )
+        )
+        if not enrolled:
+            raise Problem(
+                "No enrollment yet. An admin must first save face samples under Students."
+            )
+        index_previous(c, uid, enrolled)
+        refs = references(c, uid)
+        ready = sum(len(refs.get(i, [])) >= MIN_SAMPLES for i in enrolled)
+        if not ready:
+            raise Problem(
+                "Save at least three usable samples for a student before starting this scanner."
+            )
+        token = secrets.token_urlsafe(32)
+        c.execute(stations.delete().where(station))
+        c.execute(
+            stations.insert().values(
+                uid=uid,
+                actor=actor.uid,
+                lesson=key,
+                token=digest(token),
+                expiry=int(t) + 600,
+                state={},
+            )
+        )
+        log("Opened classroom scanner · " + lesson.subject)
+        return dict(token=token, ready=ready, total=len(ids), seconds=600)
+    live = (
+        c.execute(
+            sa.select(stations).where(
+                station,
+                stations.c.actor == actor.uid,
+                stations.c.token == digest(field(d, "token")),
+                stations.c.expiry > int(t),
+            )
+        )
+        .mappings()
+        .first()
     )
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    boxes = cascade.detectMultiScale(
-        gray, 1.3 if enrolling else 1.1, 5 if enrolling else 10, minSize=(70, 70)
-    )
-    if len(boxes) != 1:
-        return None
-    x, y, w, h = boxes[0]
-    crop = prepare_face(frame[y : y + h, x : x + w])
-    return crop if enrolling else (crop, float((x + w / 2) / frame.shape[1]))
+    if not live:
+        raise Problem(
+            "Scanner expired or active on another device. Start again here.", 409
+        )
+    if op == "stop_scanner":
+        c.execute(stations.delete().where(station))
+        return {}
+
+    def reply(msg, state=None, **data):
+        c.execute(stations.update().where(station).values(state=state or {}))
+        return dict(message=msg, **data)
+
+    face, msg = camera_frame()
+    if msg:
+        return reply(msg)
+    i = compare(face["vector"], references(c, uid))
+    if i is None or i not in roster or section(roster[i]) != lesson.section:
+        return reply(
+            "No reliable match in this class. Face the camera or ask staff to check."
+        )
+    row = c.execute(sa.select(marks).where(where, marks.c.id == i)).mappings().first()
+    if not row:
+        return reply("This person is not in this session.")
+    if row.status != "Pending":
+        return reply(
+            "Already marked " + row.status + ". Next student, please.", already=True
+        )
+    state, msg, matched = motion(live.state, i, face, t, secrets.choice([-1, 1]))
+    if not matched:
+        return reply(msg, state)
+    if not c.execute(
+        marks.update()
+        .where(where, marks.c.id == i, marks.c.status == "Pending")
+        .values(
+            status="Present",
+            method="Face",
+            time=now().strftime("%H:%M:%S"),
+            version=marks.c.version + 1,
+        )
+    ).rowcount:
+        return reply("Attendance already updated.")
+    log(f"{lesson.subject} · ID {i} · Present (Classroom camera)")
+    return reply("Present · " + row.name + " · " + row.roll, match=True, id=i)
 
 
 def date_iso(s):
@@ -438,6 +639,7 @@ def dispatch(c, op, d, user):
         return owned(table) & (table.c.id == i)
 
     def invalidate():
+        c.execute(vectors.delete().where(one(vectors)))
         c.execute(models.delete().where(owned(models)))
         c.execute(
             users.update().where(owned(users)).values(revision=users.c.revision + 1)
@@ -466,23 +668,6 @@ def dispatch(c, op, d, user):
         else:
             c.execute(records.insert().values(uid=uid, **values))
         return {}
-    if op == "train":
-        rows = c.execute(sa.select(photos.c.id, photos.c.jpg).where(owned(photos)))
-        faces, labels = [], []
-        for label, jpg in rows:
-            faces.append(
-                cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_GRAYSCALE)
-            )
-            labels.append(label)
-        if not faces:
-            raise Problem("No valid training images found. Take photo samples first.")
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "classifier.xml"
-            train_classifier(faces, labels, path)
-            model = zlib.compress(path.read_bytes(), 1)
-        c.execute(models.delete().where(owned(models)))
-        c.execute(models.insert().values(uid=uid, classifier=model))
-        return {"count": len(labels), "students": len(set(labels))}
     i = student_id(d.get("id"))
     if op in ("add", "update"):
         info = {
@@ -540,18 +725,7 @@ def dispatch(c, op, d, user):
             ]
         }
     if op == "capture":
-        crop = face_frame(True)
-        if crop is None:
-            return {"message": "Show one face in good light."}
-        n = (c.scalar(sa.select(sa.func.max(photos.c.num)).where(one(photos))) or 0) + 1
-        if n > 100:
-            raise Problem(
-                "100 samples saved. Clear this student's photos to retake them."
-            )
-        jpg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
-        c.execute(photos.insert().values(uid=uid, id=i, num=n, jpg=jpg))
-        invalidate()
-        return {"count": n}
+        return enroll(c, uid, i)
     raise Problem("Unknown operation.")
 
 
@@ -636,8 +810,48 @@ def portal(c, op, d, actor):
         "close",
         "mark",
         "recognize",
+        "open_scanner",
+        "stop_scanner",
     ):
         denied()
+    library = [
+        dict(
+            course=r.course,
+            section=r.section,
+            year=r.year,
+            semester=r.semester,
+            department=r.department,
+            subjects=r.subjects,
+        )
+        for r in c.execute(sa.select(courses).where(owned(courses))).mappings()
+        if admin or teacher and r.section == scope
+    ]
+    if op == "course":
+        group = field(d, "section")
+        values = {k: field(d, k) for k in ("course", "department", "year", "semester")}
+        subjects = list(
+            dict.fromkeys(
+                v.strip() for v in field(d, "subjects", 1400).split(",") if v.strip()
+            )
+        )
+        if not subjects or any(len(v) > 65 for v in subjects):
+            raise Problem("Add subjects of up to 65 characters each.")
+        c.execute(courses.delete().where(owned(courses), courses.c.section == group))
+        c.execute(
+            courses.insert().values(uid=uid, section=group, subjects=subjects, **values)
+        )
+        for r in c.execute(sa.select(students).where(owned(students))).mappings():
+            if section(r) == group:
+                c.execute(
+                    students.update()
+                    .where(owned(students), students.c.id == r.id)
+                    .values(
+                        info={**r.info, **values, "section": group},
+                        version=r.version + 1,
+                    )
+                )
+        log("Saved course · " + group)
+        return {}
     prefs = c.execute(sa.select(settings).where(owned(settings))).mappings().first()
     title = prefs.title if prefs else owner_row.name + "'s workspace"
     minimum = prefs.minimum if prefs else 75
@@ -733,6 +947,7 @@ def portal(c, op, d, actor):
             minimum=minimum,
             day=now().date().isoformat(),
             sections=sections,
+            courses=library,
             lessons=[safe(r) for r in classes.values()],
             records=history(),
             trained=bool(c.scalar(sa.select(models.c.uid).where(owned(models)))),
@@ -743,6 +958,17 @@ def portal(c, op, d, actor):
                     sa.select(photos.c.id, sa.func.count())
                     .where(owned(photos))
                     .group_by(photos.c.id)
+                ).all()
+            )
+            if admin
+            else {}
+        )
+        usable = (
+            dict(
+                c.execute(
+                    sa.select(vectors.c.id, sa.func.count())
+                    .where(owned(vectors))
+                    .group_by(vectors.c.id)
                 ).all()
             )
             if admin
@@ -759,6 +985,7 @@ def portal(c, op, d, actor):
                 email=s.email if not teacher else "",
                 version=s.version,
                 samples=counts.get(s.id, 0),
+                usable=usable.get(s.id, 0),
             )
             for s in roster.values()
         ]
@@ -903,7 +1130,7 @@ def portal(c, op, d, actor):
         )
         log("Started " + subject + " · " + group)
         return {"key": key}
-    if op in ("close", "mark", "recognize", "reopen"):
+    if op in ("close", "mark", "recognize", "open_scanner", "stop_scanner", "reopen"):
         key = field(d, "lesson")
         lesson = classes.get(key)
         if not lesson:
@@ -922,6 +1149,9 @@ def portal(c, op, d, actor):
             raise Problem("This session has been closed. Ask an admin to reopen it.")
         if op == "close":
             c.execute(
+                stations.delete().where(owned(stations), stations.c.lesson == key)
+            )
+            c.execute(
                 marks.update()
                 .where(where, marks.c.status == "Pending")
                 .values(
@@ -938,27 +1168,17 @@ def portal(c, op, d, actor):
             )
             log("Closed " + lesson.subject + " · " + lesson.section)
             return {}
-        if op == "recognize":
+        if op in ("open_scanner", "stop_scanner", "recognize"):
             if lesson.date != now().date().isoformat():
-                raise Problem("Camera check-in is only available for today.")
-            if not c.scalar(sa.select(models.c.uid).where(owned(models))):
-                dispatch(c, "train", {}, owner_row)
-            return challenge(c, d, owner_row, where, key)
+                raise Problem("Camera attendance is only available for today.")
+            return scanner(c, op, d, uid, actor, key, where, roster, log, lesson)
         i = student_id(d["id"])
         status = field(d, "status")
         if status not in ("Present", "Absent", "Pending"):
             raise Problem("Invalid attendance status.")
         method = "Manual"
         if d.get("face"):
-            proof = session.pop("proof", None)
-            if (
-                not proof
-                or proof[:2] != [key, i]
-                or proof[2] < time.time()
-                or status != "Present"
-            ):
-                raise Problem("Scan expired. Try again.")
-            method = "Face"
+            raise Problem("Start the classroom scanner first.")
         if not c.execute(
             marks.update()
             .where(where, marks.c.id == i, marks.c.version == int(d["version"]))
@@ -978,7 +1198,7 @@ def portal(c, op, d, actor):
         linked = list(c.scalars(sa.select(members.c.account).where(scoped(members))))
         for t in (members, invites, events):
             c.execute(t.delete().where(scoped(t)))
-        for t in (settings, marks, lessons):
+        for t in (settings, marks, lessons, vectors, stations, courses):
             c.execute(t.delete().where(owned(t)))
         if linked:
             c.execute(users.delete().where(users.c.uid.in_(linked)))
@@ -1014,6 +1234,16 @@ def portal(c, op, d, actor):
                 revoke(account)
         if op == "delete" and i in roster and roster[i].version != int(d["version"]):
             raise Problem("Student changed. Refresh first.")
+        if op in ("add", "update"):
+            for item in library:
+                if item["section"] == d.get("section", "").strip():
+                    d = {
+                        **d,
+                        **{
+                            k: item[k]
+                            for k in ("course", "department", "year", "semester")
+                        },
+                    }
         log(op.capitalize() + " student · ID " + str(i))
     if op in (
         "add",
@@ -1022,69 +1252,21 @@ def portal(c, op, d, actor):
         "clear",
         "capture",
         "gallery",
-        "train",
         "import",
         "attendance",
     ):
         if op == "attendance" and not d.get("original"):
             raise Problem("Start a class session for new attendance.")
-        if op in ("import", "attendance", "train", "clear"):
+        if op in ("import", "attendance", "clear"):
             log(
                 {
                     "import": "Imported daily CSV",
                     "attendance": "Corrected daily record",
-                    "train": "Trained face model",
                     "clear": "Deleted samples",
                 }[op]
             )
         return dispatch(c, op, d, owner_row)
     denied()
-
-
-def challenge(c, d, user, where, key):
-    def owned(t):
-        return t.c.uid == user.uid
-
-    if d.get("restart") == "1":
-        session.pop("motion", None)
-        session.pop("proof", None)
-
-    captured = face_frame(False)
-    if captured is None:
-        return {"message": "Show one face in good light."}
-    crop, center = captured
-    model = c.scalar(sa.select(models.c.classifier).where(owned(models)))
-    if not model:
-        raise Problem("Train Data first, then start recognition.")
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "classifier.xml"
-        path.write_bytes(zlib.decompress(model))
-        clf = cv2.face.LBPHFaceRecognizer_create()
-        clf.read(str(path))
-    i, confidence = predict_face(clf, cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))
-    if confidence <= 77:
-        return {"message": "Unknown Face"}
-
-    row = c.execute(sa.select(marks).where(where, marks.c.id == i)).mappings().first()
-    if not row:
-        return {"message": "No matching student in this class."}
-    if row.status == "Present":
-        return {"message": row.name + " is already present.", "done": True}
-    state = session.get("motion")
-    if not state or state[:2] != [key, i] or state[2] < time.time():
-        if abs(center - 0.5) > 0.13:
-            return {"message": "Center your face in the camera."}
-        state = [key, i, time.time() + 18, center, secrets.choice([-1, 1])]
-        session["motion"] = state
-    if (center - state[3]) * state[4] < 0.105:
-        return {
-            "message": "Move your face a little to the "
-            + ("left" if state[4] > 0 else "right")
-            + " on screen."
-        }
-    session.pop("motion", None)
-    session["proof"] = [key, i, time.time() + 45]
-    return dict(match=True, id=i, name=row.name, roll=row.roll, version=row.version)
 
 
 @app.post("/api/system")
@@ -1133,6 +1315,9 @@ if __name__ == "__main__" and local:
     @app.get("/")
     @app.get("/<path:name>")
     def static_site(name="index.html"):
-        return send_from_directory(root / "public", name)
+        return send_from_directory(
+            root / "public",
+            "index.html" if name in ("admin", "teacher", "student") else name,
+        )
 
     app.run("127.0.0.1", port=int(os.getenv("PORT", "5187")))
